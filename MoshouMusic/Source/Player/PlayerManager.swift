@@ -1714,12 +1714,42 @@ class PlayerManager: NSObject {
                 switch item.status {
                 case .readyToPlay:
                     let dur = PlayerManager.sane(item.duration.seconds)
-                    // v1.0.78 兜底：已知试用音源若返回的是极短 TTS 音频（<25s），立即换源，
-                    // 不再把它当正版歌曲放出来（链接层拦截万一漏判时的最后一道防线）
+                    // v1.0.195（P0）：试听片段检测。
+                    // 旧逻辑只对 suspectCurrentSource 生效且硬阈值 <25s —— 聚合源返回的
+                    // 40s / 45s / 60s 试听片段全部漏网，播完片段才停（用户实感「40多秒断」）。
+                    // 新判据用「音频真实时长 vs 歌曲权威时长 song.interval」：
+                    //   - 只对权威时长 >=60s 的歌判定（真·短曲/铃声不误伤）
+                    //   - dur < interval*0.6 或 dur 比 interval 短 15s 以上 → 判为试听片段
+                    // 🚨 关键：readyToPlay 阶段 playbackCommitted 已为 true，换源必经的
+                    //    startPlayback 有 `guard !playbackCommitted`，不撤销则换源静默失败 ——
+                    //    这正是旧 <25s 兜底形同虚设的根因。
+                    if let song = self.currentSong, dur > 0, song.interval >= 60 {
+                        let shortByRatio = dur < Double(song.interval) * 0.6
+                        let shortByGap = Double(song.interval) - dur > 15
+                        if shortByRatio || shortByGap {
+                            Logger.warn("LX PlayerManager: 检测到试听片段(\(Int(dur))s vs 权威\(song.interval)s)，换源 [\(self.currentSource)]")
+                            // P1：给返回试听片段的源记一笔，10 分钟内排到换源队尾
+                            SourceSwitcher.shared.penalizeSource(
+                                self.currentSource,
+                                reason: "返回试听片段(\(Int(dur))s/权威\(song.interval)s)"
+                            )
+                            self.suspectCurrentSource = false
+                            self.player.pause()
+                            self.playbackCommitted = false
+                            self.playbackAudible = false
+                            self.cancelAudibleConfirm()
+                            self.handlePlayFailure(song: song, reason: "音源返回试听片段，已切换其他音源", completion: { _ in })
+                            return
+                        }
+                    }
+                    // v1.0.78 保留：已知试用音源的极短 TTS 音频（<25s）仍立即拦截
                     if self.suspectCurrentSource, dur > 0, dur < 25 {
                         Logger.warn("LX PlayerManager: 检测到试用音源短音频(\(dur)s)，换源")
                         self.suspectCurrentSource = false
                         self.player.pause()
+                        self.playbackCommitted = false
+                        self.playbackAudible = false
+                        self.cancelAudibleConfirm()
                         if let song = self.currentSong {
                             self.handlePlayFailure(song: song, reason: "试用音源，已切换其他音源", completion: { _ in })
                         }

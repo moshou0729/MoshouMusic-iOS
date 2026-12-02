@@ -38,8 +38,9 @@ final class SourceSwitcher {
 
     static let shared = SourceSwitcher()
 
-    /// 换源优先级：酷狗最稳，其次 QQ / 网易云 / 咪咕
-    private let preferredOrder = ["kg", "tx", "wy", "mg"]
+    /// v1.0.195（P3）：换源优先级 —— 咪咕最稳（官方、版权全、少试听片段），
+    /// 其次网易/酷狗；QQ 上游持续收紧（星海文件头亦注明「部分时段不可用」）降为末位。
+    private let preferredOrder = ["mg", "wy", "kg", "tx"]
 
     struct Hit {
         let source: String

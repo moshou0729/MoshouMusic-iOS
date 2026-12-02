@@ -178,16 +178,30 @@ final class AudioEqualizer {
         // prepare/process 里 GetStorage 取到空指针再解引用 = SIGSEGV（v1.0.144 真机崩溃）。
         let clientInfo = Unmanaged.passRetained(ctx).toOpaque()
         callbacks.clientInfo = clientInfo
-        var tapOut: Unmanaged<MTAudioProcessingTap>?
-        let err = MTAudioProcessingTapCreate(
+        // v1.0.195：Xcode 26 (Swift 6.x) SDK 把 MTAudioProcessingTapCreate 的 tapOut
+        // 从 Unmanaged<MTAudioProcessingTap>? 改成 MTAudioProcessingTap?（importer 自动
+        // 接管内存管理）。条件编译兼容两者：macOS-15 runner 无 Xcode 15.x 时会 fallback
+        // 到 Xcode 26.x，旧写法在那里编译不过。
+        let err: OSStatus
+        var createdTap: MTAudioProcessingTap?
+        #if compiler(>=6.0)
+        var tapOutNew: MTAudioProcessingTap?
+        err = MTAudioProcessingTapCreate(
             kCFAllocatorDefault, &callbacks,
-            kMTAudioProcessingTapCreationFlag_PreEffects, &tapOut)
-        guard err == noErr, let tapRef = tapOut else {
+            kMTAudioProcessingTapCreationFlag_PreEffects, &tapOutNew)
+        createdTap = tapOutNew
+        #else
+        var tapOutOld: Unmanaged<MTAudioProcessingTap>?
+        err = MTAudioProcessingTapCreate(
+            kCFAllocatorDefault, &callbacks,
+            kMTAudioProcessingTapCreationFlag_PreEffects, &tapOutOld)
+        createdTap = tapOutOld?.takeRetainedValue()
+        #endif
+        guard err == noErr, let tap = createdTap else {
             Unmanaged.passUnretained(ctx).release()
             Logger.warn("均衡器音轨挂载失败：MTAudioProcessingTapCreate 失败(\(err))")
             return
         }
-        let tap = tapRef.takeRetainedValue()
         let params = AVMutableAudioMixInputParameters(track: track)
         params.audioTapProcessor = tap
         let mix = AVMutableAudioMix()
